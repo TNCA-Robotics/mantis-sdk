@@ -1,0 +1,18 @@
+schema_version: 1
+# 主机超时包含完整诊断帧占用 UART 的时间；固件快照 age 仍必须不超过 150 ms。
+state_timeout_ms: 1000
+request_timeout_ms: 1000
+diagnostic_period_ms: 2000
+diagnostic_timeout_ms: 5000
+host_init_timeout_ms: 15000
+arrival_tolerance_rad: 0.02
+stop_velocity_rad_s: 0.05
+stop_settle_ms: 100
+shoulder_error_ticks: 40
+# 下列阈值为 0 时不启用；按执行器、供电和负载实测设置。
+max_temperature_c: 0
+max_motor_current_a: 0
+min_supply_voltage_v: 0
+max_supply_voltage_v: 0
+max_tracking_error_rad: 0
+tracking_error_ms: 500

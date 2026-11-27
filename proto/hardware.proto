@@ -1,0 +1,766 @@
+// Mantis hardwared IPC schema。UDS 流使用 4 字节网络序长度前缀和一个 Envelope，单条消息最大 65536 字节，schema_version 固定为 1。
+// Mantis hardwared IPC schema. The UDS stream uses a four-byte network-order length prefix followed by one Envelope; each message is at most 65536 bytes and schema_version is fixed at 1.
+syntax = "proto3";
+
+package mantis.wire.v1;
+
+// 稳定的跨进程操作结果分类；详细诊断由 Result 的其余字段提供。
+// Stable cross-process operation-result categories; the remaining Result fields provide detailed diagnostics.
+enum Code {
+  // 操作成功。
+  // The operation succeeded.
+  OK = 0;
+  // 请求字段、数值、组合或消息结构非法。
+  // A request field, value, combination, or message structure is invalid.
+  INVALID_ARGUMENT = 1;
+  // IPC、固件、产品或映射版本与当前 SDK 不兼容。
+  // The IPC, firmware, product, or mapping version is incompatible with this SDK.
+  INCOMPATIBLE = 2;
+  // 设备或状态机尚未达到执行条件。
+  // The device or state machine has not reached the required condition.
+  NOT_READY = 3;
+  // 独占资源、事务槽或有界队列正忙。
+  // An exclusive resource, transaction slot, or bounded queue is busy.
+  BUSY = 4;
+  // 控制会话缺失、过期或不属于当前连接。
+  // The control session is missing, expired, or belongs to another connection.
+  INVALID_SESSION = 5;
+  // 控制序号、故障 nonce 或截止时间已经过期。
+  // A control sequence, fault nonce, or deadline is stale.
+  STALE_COMMAND = 6;
+  // 固件拒绝使用过期状态执行命令。
+  // Firmware refused to execute a command using stale state.
+  STALE_STATE = 7;
+  // 关节目标或原生控制参数超出允许范围。
+  // A joint target or native control parameter is outside its allowed range.
+  OUT_OF_RANGE = 8;
+  // 硬件反馈或运行保护检测到故障。
+  // Hardware feedback or runtime protection detected a fault.
+  HARDWARE_FAULT = 9;
+  // 套接字、串口或其他传输 I/O 失败。
+  // Socket, serial, or other transport I/O failed.
+  IO_ERROR = 10;
+  // 在规定时间内未收到响应或确认。
+  // A response or confirmation was not received within the allowed time.
+  TIMEOUT = 11;
+  // 当前版本或入口不支持该操作。
+  // The current version or endpoint does not support the operation.
+  UNSUPPORTED = 12;
+  // 请求模式与会话或设备当前模式不一致。
+  // The requested mode does not match the current session or device mode.
+  MODE_MISMATCH = 13;
+  // 活动设备配置与主机期望配置不一致。
+  // The active device configuration does not match the host expectation.
+  CONFIGURATION_MISMATCH = 14;
+  // 固件返回未映射为更具体类别的失败。
+  // Firmware returned a failure not mapped to a more specific category.
+  FIRMWARE_ERROR = 15;
+}
+
+// hardwared 设备生命周期与控制状态。
+// hardwared device lifecycle and control state.
+enum DevicePhase {
+  // 串口未连接，状态与诊断不可用于控制。
+  // The serial port is disconnected and state and diagnostics are unusable for control.
+  DISCONNECTED = 0;
+  // 串口已打开，正在获取固件身份与启动信息。
+  // The serial port is open and firmware identity and startup information are being acquired.
+  CONNECTING = 1;
+  // 固件正在启动或重启。
+  // Firmware is starting or restarting.
+  FIRMWARE_STARTING = 2;
+  // 正在等待固件完成启动条件。
+  // The daemon is waiting for firmware boot conditions to complete.
+  BOOT_WAIT = 3;
+  // 正在执行主机初始化握手与可选就绪位姿。
+  // The host-initialization handshake and optional ready pose are in progress.
+  HOST_INIT = 4;
+  // 设备满足新运动会话的准入条件。
+  // The device satisfies admission requirements for a new motion session.
+  READY = 5;
+  // 独占运动会话处于活动控制状态。
+  // An exclusive motion session is actively controlling the device.
+  CONTROLLED = 6;
+  // 已请求停止，且仅在新鲜反馈确认稳定停止后视为确认。
+  // A stop has been requested and is confirmed only after fresh feedback shows stable rest.
+  HOLD = 7;
+  // 运行保护、固件或通信故障阻止控制。
+  // A runtime-protection, firmware, or communication fault prevents control.
+  FAULT = 8;
+}
+
+// 独占会话的控制用途。
+// Control purpose of an exclusive session.
+enum ControlMode {
+  // 未指定控制模式，仅用作默认值。
+  // No control mode specified; used only as the default value.
+  MODE_UNSPECIFIED = 0;
+  // 轨迹控制目标。
+  // Trajectory-control targets.
+  TRAJECTORY = 1;
+  // 周期性伺服控制目标。
+  // Periodic servo-control targets.
+  SERVO = 2;
+  // 低频维护与配置操作。
+  // Low-rate maintenance and configuration operations.
+  MAINTENANCE = 3;
+}
+
+// 力矩切换时要求的安全策略。
+// Safety policy required when switching torque.
+enum TorquePolicy {
+  // 未指定策略，仅用作默认值。
+  // No policy specified; used only as the default value.
+  POLICY_UNSPECIFIED = 0;
+  // 使能时保持实测位置，避免跳向旧目标。
+  // Hold the measured position while enabling to avoid jumping toward an old target.
+  HOLD_ACTUAL = 1;
+  // 关闭力矩并释放执行器。
+  // Disable torque and release the actuators.
+  RELEASE = 2;
+}
+
+// 设备激活功能状态。
+// Device-activation feature state.
+enum ActivationState {
+  // 当前版本关闭激活检查。
+  // Activation checks are disabled in this version.
+  DISABLED = 0;
+  // 设备尚未安装有效授权。
+  // The device has no valid authorization installed.
+  NOT_ACTIVATED = 1;
+  // 设备授权有效。
+  // Device authorization is valid.
+  ACTIVATED = 2;
+  // 授权与当前设备身份不匹配。
+  // Authorization does not match the current device identity.
+  DEVICE_MISMATCH = 3;
+}
+
+// 无参数操作的占位消息。
+// Placeholder message for an operation without parameters.
+message Empty {}
+
+// 每个响应和持久故障使用的结构化结果。
+// Structured result used by every response and persistent fault.
+message Result {
+  // 稳定结果分类；proto3 默认值 OK 表示成功。
+  // Stable result category; the proto3 default OK denotes success.
+  Code code = 1;
+  // 产生结果的组件，如 client、hardwared、transport、protocol 或 firmware。
+  // Component that produced the result, such as client, hardwared, transport, protocol, or firmware.
+  string source = 2;
+  // 面向诊断的说明，不作为稳定机器接口。
+  // Human-readable diagnostic text; not a stable machine interface.
+  string message = 3;
+  // 固件返回的原始 code 字符串；非固件结果通常为空。
+  // Raw code string returned by firmware; normally empty for non-firmware results.
+  string firmware_code = 4;
+  // 固件命令 T 编号；未知或缺失时为 -1。
+  // Firmware command T number; -1 when unknown or absent.
+  int32 firmware_command = 5;
+  // 触发运行保护的 hardwared 配置字段名。
+  // hardwared configuration-field name that triggered runtime protection.
+  string context_key = 6;
+  // 触发保护时的实测值，单位与 context_key 对应字段一致。
+  // Observed value that triggered protection, in the unit of the context_key field.
+  double observed_value = 7;
+  // 触发保护所比较的阈值，单位与 context_key 对应字段一致。
+  // Threshold compared by protection, in the unit of the context_key field.
+  double threshold_value = 8;
+  // 解释保护上下文所需的配置 schema 版本。
+  // Configuration schema version needed to interpret the protection context.
+  uint32 config_schema_version = 9;
+}
+
+// 一个闭区间数值限位。
+// One closed numeric limit interval.
+message Limit {
+  // 最小允许值。
+  // Minimum allowed value.
+  double min = 1;
+  // 最大允许值。
+  // Maximum allowed value.
+  double max = 2;
+}
+
+// 从 T606 获取并经严格验证的设备身份、能力和限位。
+// Device identity, capabilities, and limits obtained from and strictly validated against T606.
+message DeviceInfo {
+  // 串口设备路径；未连接时可为空。
+  // Serial-device path; may be empty while disconnected.
+  string device_path = 1;
+  // 固件产品名称，兼容设备为 Mantis。
+  // Firmware product name; compatible devices report Mantis.
+  string product = 2;
+  // 固件语义版本字符串。
+  // Firmware semantic-version string.
+  string firmware = 3;
+  // 固件线协议名称，当前兼容值为 json-v1。
+  // Firmware wire-protocol name; the current compatible value is json-v1.
+  string protocol = 4;
+  // 固件关节映射名称，当前兼容值为 mantis-urdf-v1。
+  // Firmware joint-mapping name; the current compatible value is mantis-urdf-v1.
+  string mapping = 5;
+  // 固件构建标识。
+  // Firmware build identifier.
+  string build = 6;
+  // 固件启动阶段原始值，范围为 0~3。
+  // Raw firmware startup phase in the range 0 through 3.
+  uint32 startup = 7;
+  // 固件是否等待主机初始化握手。
+  // Whether firmware is waiting for the host-initialization handshake.
+  bool host_init_pending = 8;
+  // 当前活动夹爪配置档；未激活时为空。
+  // Currently active gripper profile; empty when no profile is active.
+  string active_gripper_profile = 9;
+  // 持久化保存、将在重启后生效的夹爪配置档。
+  // Persisted gripper profile that will take effect after restart.
+  string stored_gripper_profile = 10;
+  // 配置变更是否需要固件重启才能生效。
+  // Whether a configuration change requires firmware restart to take effect.
+  bool restart_required = 11;
+  // 固件声明的能力名称集合。
+  // Set of capability names declared by firmware.
+  repeated string capabilities = 12;
+  // J1~J4 逻辑关节限位，按关节顺序排列，单位为 rad。
+  // Logical joint limits ordered J1 through J4 in rad.
+  repeated Limit joint_limits = 13;
+  // 五个舵机 ID 11~15 的原生位置限位，单位为 tick。
+  // Native position limits for servo IDs 11 through 15 in ticks.
+  repeated Limit raw_limits = 14;
+  // 固件允许的最大原生速度参数。
+  // Maximum native speed parameter accepted by firmware.
+  uint32 speed_max = 15;
+  // 固件允许的最大原生加速度参数。
+  // Maximum native acceleration parameter accepted by firmware.
+  uint32 acc_max = 16;
+  // 固件允许的最大命令帧字节数。
+  // Maximum command-frame byte count accepted by firmware.
+  uint32 max_frame = 17;
+  // 串口波特率。
+  // Serial baud rate.
+  uint32 baud = 18;
+  // 固件 jog 看门狗超时，单位为 ms。
+  // Firmware jog-watchdog timeout in ms.
+  uint32 jog_timeout_ms = 19;
+  // 固件报告的信息来源。
+  // Information source reported by firmware.
+  string source = 20;
+  // 经验证 T606 响应的紧凑原始 JSON。
+  // Compact raw JSON of the validated T606 response.
+  string firmware_json = 21;
+  // 设备序列号；json-v1 未报告该值，因此保持为空且不以设备路径代替。
+  // Device serial number; json-v1 does not report it, so it remains empty and is not substituted with the device path.
+  string serial = 22;
+}
+
+// 主机期望硬件配置及其与活动固件的匹配状态。
+// Host-expected hardware configuration and its match against active firmware.
+message ConfigurationState {
+  // 硬件配置 schema 版本，当前为 1。
+  // Hardware-configuration schema version, currently 1.
+  uint32 schema_version = 1;
+  // 主机配置要求的夹爪配置档。
+  // Gripper profile required by host configuration.
+  string expected_gripper_profile = 2;
+  // 固件当前活动的夹爪配置档。
+  // Gripper profile currently active in firmware.
+  string active_gripper_profile = 3;
+  // 设备信息已就绪且活动配置档与期望值一致时为 true。
+  // true when device information is ready and the active profile matches the expectation.
+  bool matches = 4;
+  // 是否在主机初始化期间发送预设就绪位姿。
+  // Whether to send the predefined ready pose during host initialization.
+  bool startup_ready_pose_enabled = 5;
+  // 名义 Link3 长度，单位为 mm，支持 140 或 200。
+  // Nominal Link3 length in mm; 140 and 200 are supported.
+  uint32 link3 = 6;
+  // 配置的相机型号名称。
+  // Configured camera-model name.
+  string camera = 7;
+  // 是否使用仿真配置。
+  // Whether simulation configuration is enabled.
+  bool simulation = 8;
+}
+
+// 单个舵机在 T1041 完整诊断中的状态。
+// State of one servo in a T1041 full diagnostic.
+message ServoDiagnostic {
+  // 舵机总线 ID，按数组顺序为 11~15。
+  // Servo bus ID, ordered 11 through 15 in the array.
+  uint32 id = 1;
+  // 本次诊断是否检测到舵机在线。
+  // Whether the servo was detected online in this diagnostic.
+  bool online = 2;
+  // 原生位置反馈，单位为 tick。
+  // Native position feedback in ticks.
+  int32 position_raw = 3;
+  // 原生速度反馈。
+  // Native speed feedback.
+  int32 speed_raw = 4;
+  // 原生负载反馈。
+  // Native load feedback.
+  int32 load_raw = 5;
+  // 原生电流反馈。
+  // Native current feedback.
+  int32 current_raw = 6;
+  // 换算后的电机电流，单位为 A。
+  // Converted motor current in A.
+  double motor_current_a = 7;
+  // 原生电压反馈。
+  // Native voltage feedback.
+  int32 voltage_raw = 8;
+  // 舵机温度，单位为 °C。
+  // Servo temperature in degrees Celsius.
+  int32 temperature_c = 9;
+  // 舵机原生工作模式。
+  // Native servo operating mode.
+  int32 mode = 10;
+  // 舵机原生力矩使能值。
+  // Native servo torque-enable value.
+  int32 torque = 11;
+  // 舵机样本时间，使用固件毫秒计数域。
+  // Servo sample time in the firmware millisecond counter domain.
+  uint32 sample_ms = 12;
+  // 诊断完成时间，使用固件毫秒计数域。
+  // Diagnostic completion time in the firmware millisecond counter domain.
+  uint32 diagnostic_ms = 13;
+  // 固件是否认为该舵机诊断完整有效。
+  // Whether firmware considers this servo diagnostic complete and valid.
+  bool diagnostics_ok = 14;
+}
+
+// 经严格验证的 T1041 完整设备诊断。
+// Strictly validated T1041 full-device diagnostic.
+message Diagnostic {
+  // 主机收到响应的单调时钟时间，单位为 ns。
+  // Host monotonic-clock time when the response was received, in ns.
+  uint64 receive_mono_ns = 1;
+  // 固件诊断采样开始时间，单位为 ms。
+  // Firmware diagnostic sample-start time in ms.
+  uint32 sample_start_ms = 2;
+  // 固件诊断采样结束时间，单位为 ms。
+  // Firmware diagnostic sample-end time in ms.
+  uint32 sample_end_ms = 3;
+  // 固件报告的诊断年龄，单位为 ms。
+  // Firmware-reported diagnostic age in ms.
+  uint32 age_ms = 4;
+  // 固件启动阶段，范围为 0~3。
+  // Firmware startup phase in the range 0 through 3.
+  uint32 startup = 5;
+  // 固件生命周期阶段字符串。
+  // Firmware lifecycle-phase string.
+  string phase = 6;
+  // 固件故障名称；无故障时为 none。
+  // Firmware fault name; none when no fault is present.
+  string fault = 7;
+  // 与故障相关的舵机 ID，未关联时由固件使用零值。
+  // Servo ID associated with the fault; firmware uses zero when none is associated.
+  uint32 fault_servo = 8;
+  // 诊断数据来源，正常串口设备为 serial。
+  // Diagnostic data source; serial for a normal serial device.
+  string source = 9;
+  // 固件是否处于停止状态。
+  // Whether firmware is in its stopped state.
+  bool stopped = 10;
+  // 固件是否正在重启。
+  // Whether firmware is restarting.
+  bool restarting = 11;
+  // 固件持久化存储是否正忙。
+  // Whether firmware persistent storage is busy.
+  bool storage_busy = 12;
+  // 最近一次存储操作结果码。
+  // Result code of the most recent storage operation.
+  string storage_code = 13;
+  // 最近一次存储操作的命令编号。
+  // Command number of the most recent storage operation.
+  uint32 storage_command = 14;
+  // 当前固件任务名称。
+  // Current firmware task name.
+  string task_name = 15;
+  // 当前固件任务阶段，范围为 0~7。
+  // Current firmware task phase in the range 0 through 7.
+  uint32 task_phase = 16;
+  // 当前固件任务步骤。
+  // Current firmware task step.
+  uint32 task_step = 17;
+  // 当前固件任务结果码。
+  // Current firmware task result code.
+  string task_code = 18;
+  // 当前任务是否属于启动流程。
+  // Whether the current task belongs to the boot flow.
+  bool task_boot = 19;
+  // 舵机 11~15 的诊断，严格按 ID 递增排列。
+  // Diagnostics for servos 11 through 15, strictly ordered by increasing ID.
+  repeated ServoDiagnostic servos = 20;
+  // J1~J4 力矩状态：-1 未知、0 释放、1 使能。
+  // J1-through-J4 torque state: -1 unknown, 0 released, 1 enabled.
+  repeated int32 torque_enabled = 21;
+  // 仿真或回放使用的 J1~J4 关节位置，单位为 rad；不存在时为空。
+  // J1-through-J4 joint positions used for simulation or replay, in rad; empty when absent.
+  repeated double replay_joints = 22;
+  // 固件电源诊断是否正常。
+  // Whether firmware power diagnostics are healthy.
+  bool power_ok = 23;
+  // 电源电压，单位为 V。
+  // Supply voltage in V.
+  double voltage_v = 24;
+  // 电源总电流，单位为 A。
+  // Total supply current in A.
+  double supply_current_a = 25;
+  // 电源样本年龄，单位为 ms。
+  // Power-sample age in ms.
+  uint32 power_age_ms = 26;
+  // 固件当前活动夹爪配置档。
+  // Gripper profile currently active in firmware.
+  string active_gripper_profile = 27;
+  // 经验证 T1041 响应的紧凑原始 JSON。
+  // Compact raw JSON of the validated T1041 response.
+  string firmware_json = 28;
+}
+
+// hardwared 发布的设备快照；时间基于主机时钟，位置/速度按 J1~J4 排列。
+// Device snapshot published by hardwared; times use host clocks and positions/velocities are ordered J1 through J4.
+message State {
+  // 当前设备生命周期阶段。
+  // Current device lifecycle phase.
+  DevicePhase phase = 1;
+  // hardwared 构造本快照的单调时钟时间，单位为 ns。
+  // Monotonic-clock time when hardwared constructed this snapshot, in ns.
+  uint64 published_mono_ns = 2;
+  // 收到最近有效快速响应的单调时钟时间，单位为 ns。
+  // Monotonic-clock time when the latest valid fast response was received, in ns.
+  uint64 receive_mono_ns = 3;
+  // 收到最近有效快速响应的系统实时时钟，单位为 ns。
+  // System real-time clock when the latest valid fast response was received, in ns.
+  uint64 receive_system_ns = 4;
+  // 根据固件 age_ms 推算的样本单调时钟时间，单位为 ns。
+  // Sample monotonic-clock time estimated from firmware age_ms, in ns.
+  uint64 sample_mono_ns = 5;
+  // 根据固件 age_ms 推算的样本系统实时时钟，单位为 ns。
+  // Sample system real-time estimated from firmware age_ms, in ns.
+  uint64 sample_system_ns = 6;
+  // 固件快速样本序号。
+  // Firmware fast-sample sequence number.
+  uint32 sample_number = 7;
+  // 固件报告的快速样本年龄，单位为 ms。
+  // Firmware-reported fast-sample age in ms.
+  uint32 firmware_age_ms = 8;
+  // 快速响应是否通过固件内部一致性校验。
+  // Whether the fast response passed firmware-state consistency checks.
+  bool valid = 9;
+  // 样本是否仍处于 state_timeout_ms 新鲜窗口内。
+  // Whether the sample remains inside the state_timeout_ms freshness window.
+  bool fresh = 10;
+  // 舵机在线位掩码，低五位对应 ID 11~15。
+  // Servo-online bit mask whose low five bits correspond to IDs 11 through 15.
+  uint32 online_mask = 11;
+  // 实测 J1~J4 逻辑关节位置，单位为 rad；无效反馈时为空。
+  // Measured logical J1-through-J4 positions in rad; empty when feedback is invalid.
+  repeated double position = 12;
+  // 相邻实际快照差分得到的 J1~J4 速度，单位为 rad/s；尚未建立时为空。
+  // J1-through-J4 velocities derived from adjacent actual snapshots in rad/s; empty until established.
+  repeated double velocity = 13;
+  // shoulder_error_ticks 是否来自有效快照。
+  // Whether shoulder_error_ticks came from a valid snapshot.
+  bool shoulder_error_valid = 14;
+  // 肩关节冗余位置误差，单位为舵机 tick。
+  // Redundant shoulder-position error in servo ticks.
+  int32 shoulder_error_ticks = 15;
+  // 固件夹爪状态值，范围为 0~2。
+  // Firmware gripper-state value in the range 0 through 2.
+  uint32 grip_state = 16;
+  // 最近一次完整诊断；尚未收到时为默认消息。
+  // Most recent full diagnostic; default message until one is received.
+  Diagnostic diagnostic = 17;
+  // 当前持久故障；无故障时字段不存在。
+  // Current persistent fault; absent when no fault exists.
+  Result fault = 18;
+  // 每次建立新故障时变化的 nonce，复位请求必须原样回传。
+  // Nonce changed for every new fault; reset requests must echo it unchanged.
+  uint64 fault_nonce = 19;
+  // 新鲜反馈是否确认机械臂稳定停止。
+  // Whether fresh feedback confirms the arm is stably stationary.
+  bool hold_confirmed = 20;
+  // 当前独占会话控制模式；无会话时为 MODE_UNSPECIFIED。
+  // Current exclusive-session control mode; MODE_UNSPECIFIED when no session exists.
+  ControlMode mode = 21;
+  // 当前独占会话标识；无会话时为 0。
+  // Current exclusive-session identifier; 0 when no session exists.
+  uint64 session = 22;
+  // 当前会话在主机单调时钟域中的绝对到期时间，单位为 ns。
+  // Absolute expiry of the current session in the host monotonic-clock domain, in ns.
+  uint64 session_expires_mono_ns = 23;
+  // hardwared 已接受的最新控制序号。
+  // Latest control sequence accepted by hardwared.
+  uint64 accepted_sequence = 24;
+  // 已实际排入串口发送的最新关节目标序号。
+  // Latest joint-target sequence actually queued to the serial transport.
+  uint64 sent_sequence = 25;
+  // 固件重复样本累计数量。
+  // Cumulative count of duplicate firmware samples.
+  uint64 duplicate_samples = 26;
+  // 非法、超长或无法解析的固件帧累计数量。
+  // Cumulative count of invalid, oversized, or unparsable firmware frames.
+  uint64 malformed_frames = 27;
+  // 快速反馈请求超时累计数量。
+  // Cumulative count of fast-feedback request timeouts.
+  uint64 feedback_timeouts = 28;
+  // 是否使用仿真配置。
+  // Whether simulation configuration is enabled.
+  bool simulation = 29;
+  // 完整诊断是否仍处于 diagnostic_timeout_ms 新鲜窗口内。
+  // Whether the full diagnostic remains inside the diagnostic_timeout_ms freshness window.
+  bool diagnostics_fresh = 30;
+  // 快速状态在主机单调时钟域中的新鲜截止时间，单位为 ns。
+  // Fast-state freshness deadline in the host monotonic-clock domain, in ns.
+  uint64 freshness_deadline_mono_ns = 31;
+  // 完整诊断在主机单调时钟域中的新鲜截止时间，单位为 ns。
+  // Full-diagnostic freshness deadline in the host monotonic-clock domain, in ns.
+  uint64 diagnostic_deadline_mono_ns = 32;
+}
+
+// 获取独占控制会话的参数。
+// Parameters for acquiring an exclusive control session.
+message AcquireSession {
+  // 非空客户端标识，最大 128 字节。
+  // Nonempty client identifier of at most 128 bytes.
+  string client = 1;
+  // TRAJECTORY、SERVO 或 MAINTENANCE 会话模式。
+  // TRAJECTORY, SERVO, or MAINTENANCE session mode.
+  ControlMode mode = 2;
+  // 会话 TTL，范围为 100~5000 ms；不会自动续约。
+  // Session TTL from 100 through 5000 ms; it is not renewed automatically.
+  uint32 ttl_ms = 3;
+}
+
+// 每个受控操作携带的会话身份和防重放序号。
+// Session identity and anti-replay sequence carried by every controlled operation.
+message SessionCommand {
+  // acquire_session 返回的非零会话标识。
+  // Nonzero session identifier returned by acquire_session.
+  uint64 session = 1;
+  // 连接内严格递增的控制序号。
+  // Strictly increasing control sequence within the connection.
+  uint64 sequence = 2;
+}
+
+// TRAJECTORY 与 SERVO 之间的并发安全模式切换请求。
+// Concurrency-safe mode-switch request between TRAJECTORY and SERVO.
+message SetControlMode {
+  // 会话身份和控制序号。
+  // Session identity and control sequence.
+  SessionCommand control = 1;
+  // 调用方预期的当前模式；不匹配则拒绝。
+  // Caller-expected current mode; a mismatch is rejected.
+  ControlMode expected_mode = 2;
+  // 目标运动控制模式。
+  // Target motion-control mode.
+  ControlMode target_mode = 3;
+}
+
+// 单槽 J1~J4 关节目标提交。
+// Single-slot J1-through-J4 joint-target submission.
+message JointTargets {
+  // 会话身份和控制序号。
+  // Session identity and control sequence.
+  SessionCommand control = 1;
+  // monotonic_ns 时钟域中的绝对截止时间，单位为 ns，必须位于当前 TTL 内。
+  // Absolute deadline in the monotonic_ns clock domain, in ns, which must fall within the current TTL.
+  uint64 deadline_mono_ns = 2;
+  // 必须与当前 TRAJECTORY 或 SERVO 会话模式一致。
+  // Must match the current TRAJECTORY or SERVO session mode.
+  ControlMode mode = 3;
+  // 按 J1~J4 排列的逻辑关节目标，单位为 rad。
+  // Logical joint targets ordered J1 through J4 in rad.
+  repeated double position = 4;
+  // 舵机原生速度参数，不是 rad/s；0 保留固件原生语义。
+  // Native servo speed parameter, not rad/s; zero preserves firmware-native semantics.
+  uint32 speed_native = 5;
+  // 舵机原生加速度参数，不是 rad/s²。
+  // Native servo acceleration parameter, not rad/s squared.
+  uint32 acceleration_native = 6;
+}
+
+// 四个执行器的力矩切换请求。
+// Torque-switch request for all four actuators.
+message SetTorque {
+  // 会话身份和控制序号。
+  // Session identity and control sequence.
+  SessionCommand control = 1;
+  // true 使能力矩，false 释放力矩。
+  // true enables torque; false releases torque.
+  bool enable = 2;
+  // 必须与 enable 对应为 HOLD_ACTUAL 或 RELEASE。
+  // Must correspond to enable as HOLD_ACTUAL or RELEASE.
+  TorquePolicy policy = 3;
+}
+
+// 故障恢复请求。
+// Fault-recovery request.
+message ResetFault {
+  // 会话身份和控制序号。
+  // Session identity and control sequence.
+  SessionCommand control = 1;
+  // 从最新 State.fault_nonce 原样取得的故障代次标识。
+  // Fault-generation identifier copied unchanged from the latest State.fault_nonce.
+  uint64 fault_nonce = 2;
+}
+
+// 固件夹爪配置档切换请求。
+// Firmware gripper-profile switch request.
+message SetGripperProfile {
+  // 维护会话身份和控制序号。
+  // Maintenance-session identity and control sequence.
+  SessionCommand control = 1;
+  // GRIPPER_A_V1 或 LEGACY_GRIPPER_V1。
+  // GRIPPER_A_V1 or LEGACY_GRIPPER_V1.
+  string profile = 2;
+}
+
+// 状态推送订阅参数。
+// State-push subscription parameters.
+message StreamState {
+  // 请求频率，单位为 Hz，允许 0~100；0 关闭推送。
+  // Requested rate in Hz from 0 through 100; zero disables pushes.
+  uint32 requested_rate = 1;
+}
+
+// 允许列表中的低频 json-v1 维护命令。
+// Allow-listed low-rate json-v1 maintenance command.
+message Maintenance {
+  // 维护会话身份和控制序号。
+  // Maintenance-session identity and control sequence.
+  SessionCommand control = 1;
+  // 单个固件 JSON 命令；运动、T608 和控制会话管理不在此入口执行。
+  // One firmware JSON command; motion, T608, and control-session management are not executed through this endpoint.
+  string firmware_json = 2;
+}
+
+// 设备激活授权文件内容。
+// Device-activation authorization-file content.
+message ActivationAuthorization {
+  // 未解释的二进制授权内容。
+  // Opaque binary authorization content.
+  bytes authorization = 1;
+}
+
+// 设备激活状态与人工申请码。
+// Device-activation state and human-facing request code.
+message ActivationStatus {
+  // 当前激活状态。
+  // Current activation state.
+  ActivationState state = 1;
+  // 激活数据 schema 版本。
+  // Activation-data schema version.
+  uint32 schema_version = 2;
+  // 未激活时用于申请授权的代码。
+  // Code used to request authorization while not activated.
+  string request_code = 3;
+}
+
+// 客户端请求；operation 必须且只能设置一个分支。
+// Client request; operation must contain exactly one branch.
+message Request {
+  oneof operation {
+    // 查询严格验证的设备信息。
+    // Query strictly validated device information.
+    Empty get_device_info = 1;
+    // 查询主机硬件配置匹配状态。
+    // Query host hardware-configuration match state.
+    Empty get_configuration_state = 2;
+    // 查询当前设备状态快照。
+    // Query the current device-state snapshot.
+    Empty get_state = 3;
+    // 设置本连接的状态推送频率。
+    // Set the state-push rate for this connection.
+    StreamState stream_state = 4;
+    // 获取独占控制会话。
+    // Acquire the exclusive control session.
+    AcquireSession acquire_session = 5;
+    // 显式延长当前会话 TTL。
+    // Explicitly extend the current session TTL.
+    SessionCommand keep_alive = 6;
+    // 切换 TRAJECTORY/SERVO 模式。
+    // Switch TRAJECTORY/SERVO mode.
+    SetControlMode set_control_mode = 7;
+    // 提交最新单槽关节目标。
+    // Submit the newest single-slot joint target.
+    JointTargets write_joint_targets = 8;
+    // 切换执行器力矩。
+    // Switch actuator torque.
+    SetTorque set_torque = 9;
+    // 在安全条件满足后复位故障。
+    // Reset a fault after safety conditions are satisfied.
+    ResetFault reset_fault = 10;
+    // 安全停止并释放会话。
+    // Safely stop and release the session.
+    SessionCommand release_session = 11;
+    // 安全停止但保留会话。
+    // Safely stop while retaining the session.
+    SessionCommand hold = 12;
+    // 设置固件夹爪配置档。
+    // Set the firmware gripper profile.
+    SetGripperProfile set_gripper_profile = 13;
+    // 执行允许列表中的低频维护命令。
+    // Execute an allow-listed low-rate maintenance command.
+    Maintenance maintenance = 14;
+    // 查询激活状态。
+    // Query activation status.
+    Empty get_activation_status = 15;
+    // 安装激活授权。
+    // Install activation authorization.
+    ActivationAuthorization install_activation_authorization = 16;
+  }
+}
+
+// 与请求编号对应的服务端响应。
+// Server response corresponding to a request identifier.
+message Response {
+  // 操作结果；code=OK 时表示成功。
+  // Operation result; code=OK denotes success.
+  Result result = 1;
+  oneof payload {
+    // get_device_info 的成功载荷。
+    // Successful payload for get_device_info.
+    DeviceInfo device_info = 2;
+    // get_configuration_state 的成功载荷。
+    // Successful payload for get_configuration_state.
+    ConfigurationState configuration = 3;
+    // get_state 的成功载荷。
+    // Successful payload for get_state.
+    State state = 4;
+    // acquire_session 返回的非零会话标识。
+    // Nonzero session identifier returned by acquire_session.
+    uint64 session = 5;
+    // maintenance 返回的原始固件 JSON。
+    // Raw firmware JSON returned by maintenance.
+    string firmware_json = 6;
+    // 激活查询返回的状态。
+    // Status returned by an activation query.
+    ActivationStatus activation = 7;
+  }
+}
+
+// UDS 帧中的顶层消息。请求编号在连接内非零且严格递增，响应沿用编号，状态推送使用编号 0。
+// Top-level message in a UDS frame. Request identifiers are nonzero and strictly increasing within a connection, responses reuse the identifier, and state pushes use identifier 0.
+message Envelope {
+  // IPC schema 版本，当前固定为 1。
+  // IPC schema version, currently fixed at 1.
+  uint32 schema_version = 1;
+  // 请求/响应关联编号；主动状态推送为 0。
+  // Request/response correlation identifier; zero for unsolicited state pushes.
+  uint64 request_id = 2;
+  oneof body {
+    // 客户端到服务端的请求。
+    // Client-to-server request.
+    Request request = 3;
+    // 服务端到客户端的请求响应。
+    // Server-to-client request response.
+    Response response = 4;
+    // 服务端主动推送的状态快照。
+    // Unsolicited state snapshot pushed by the server.
+    State state = 5;
+  }
+}

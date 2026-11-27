@@ -1,0 +1,8 @@
+schema_version: 1
+link3: 200
+# 每台设备的管子插入量，单位 mm；有效长度 = link3 - link3_insertion_mm。
+link3_insertion_mm: 0.0
+gripper: gripper_a
+camera: orbbec_astra_stereo_s_u3
+startup_ready_pose_enabled: true
+simulation: true

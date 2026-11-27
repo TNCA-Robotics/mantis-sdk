@@ -1,0 +1,19 @@
+@PACKAGE_INIT@
+set(_mantis_package_prefix "${PACKAGE_PREFIX_DIR}")
+include(CMakeFindDependencyMacro)
+find_dependency(Protobuf 3.6)
+find_dependency(nlohmann_json 3.2)
+set(PACKAGE_PREFIX_DIR "${_mantis_package_prefix}")
+unset(_mantis_package_prefix)
+include("${CMAKE_CURRENT_LIST_DIR}/mantisTargets.cmake")
+if(NOT TARGET mantis::mantis-hardwared)
+  add_executable(mantis::mantis-hardwared IMPORTED)
+  set_target_properties(mantis::mantis-hardwared PROPERTIES IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_BINDIR@/mantis-hardwared")
+endif()
+if(@MANTIS_BUILD_KINEMATICS@ AND NOT TARGET mantis::kinematics)
+  add_library(mantis::kinematics SHARED IMPORTED)
+  set_target_properties(mantis::kinematics PROPERTIES
+    IMPORTED_LOCATION "@PACKAGE_CMAKE_INSTALL_LIBDIR@/libmantis_kinematics.so.1"
+    IMPORTED_SONAME "libmantis_kinematics.so.1"
+    INTERFACE_INCLUDE_DIRECTORIES "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
+endif()

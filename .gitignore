@@ -1,0 +1,56 @@
+# CMake & C/C++ build artifacts
+/build*/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+*.o
+*.obj
+*.a
+*.la
+*.lo
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.d
+*.gcda
+*.gcno
+*.gcov
+Testing/
+
+# Rust / Cargo
+target/
+/kinematics/target/
+/hardwared/target/
+**/*.rs.bk
+*.pdb
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Local runtime & temporary files
+/hardware.yaml
+*.sock
+*.log
+*.tmp
+*.swp
+*.swo
+*~
+
+# Editors & OS
+.vscode/
+.idea/
+.cache/
+.DS_Store
+Thumbs.db
